@@ -21,7 +21,7 @@
 # ============================================================================
 set -u
 
-VERSION="1.1.20"
+VERSION="1.1.21"
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
@@ -839,13 +839,29 @@ ota_finalize() {
 
     # 失败时把升级器那句原文留下来：它只打一行 "failed to install '<pkg>'"，
     # 这一行里的包名就是下一次要盯的对象。查不到就留空，不编。
+    # 关键：找不到任何装包报错时，这一轮不该算"升级失败"。
+    # 点了守护按钮、跑完 apt update 就关窗口，版本当然没变——
+    # 把它记成 failed 会让首屏永久挂一张红卡，真正的问题反而被这张假卡挡住。
     _failpkg=""
     _failline=""
+    _evidence=0
     if [ "$_state" = "failed" ]; then
         _failline=$(journalctl --since "${_bs:-}" -o short-iso --no-pager 2>/dev/null \
             | grep -iE "failed to (install|update) '" | tail -n 1 | sed 's/^[^ ]* [^ ]* //')
         [ -n "${_failline:-}" ] || _failline=$(grep -oE "failed to (install|update) '[^']+'" "$OTA_TRACE" 2>/dev/null | tail -n 1)
         _failpkg=$(printf '%s' "${_failline:-}" | sed -n "s/.*failed to [a-z]* '\([^']*\)'.*/\1/p")
+        if [ -n "${_failline:-}" ]; then
+            _evidence=1
+        else
+            # 升级器那句话不一定长这样：dpkg 自己报错、依赖没解开，也会让升级半途退出。
+            # 只在窗口期之后找，别把几天前无关的 apt 报错算到这一轮头上。
+            _dpkgerr=$(journalctl --since "${_bs:-}" -o cat --no-pager 2>/dev/null \
+                | grep -icE "dpkg: error processing|errors were encountered while processing|sub-process .* returned an error code" 2>/dev/null)
+            [ "${_dpkgerr:-0}" -gt 0 ] 2>/dev/null && _evidence=1
+        fi
+        if [ "$_evidence" = "0" ]; then
+            _note="窗口持续 ${_span}s，系统版本仍为 $_cv，但窗口期没有留下任何装包报错（多半是开了守护又取消，或只是跑了 apt update），不算升级失败"
+        fi
     fi
 
     mkdir -p "$OTA_PERSIST" 2>/dev/null
@@ -861,14 +877,24 @@ ota_finalize() {
         echo "yields=${_yields:-0}"
         echo "fail_pkg=${_failpkg:-}"
         echo "fail_line=${_failline:-}"
+        echo "evidence=${_evidence:-0}"
         echo "note=$_note"
     } > "$OTA_LAST.tmp" 2>/dev/null && mv -f "$OTA_LAST.tmp" "$OTA_LAST" 2>/dev/null
 
-    # 只有真正试过升级（成功或失败）才留现场，避免"随手点一下"也生成一堆报告
+    # 只有真正试过升级（成功，或有装包报错证据的失败）才留现场，
+    # 避免"随手点一下""跑个 apt update"也生成几百 KB 报告。
     case "$_state" in
-        success|failed)
+        success)
             ota_bundle
             log "升级结算：$_state — $_note（现场已归档 $OTA_REPORT）"
+            ;;
+        failed)
+            if [ "${_evidence:-0}" = "1" ]; then
+                ota_bundle
+                log "升级结算：$_state — $_note（现场已归档 $OTA_REPORT）"
+            else
+                log "升级结算：$_state（窗口内无装包报错，未归档现场）— $_note"
+            fi
             ;;
         *)
             log "升级结算：$_state — $_note"

@@ -13,13 +13,14 @@ OESBOOT_FAKE=$PWD/dev/fake-fail.json OESBOOT_PORT=8765 python3 app/server.py
 
 然后打开 <http://127.0.0.1:8765>。
 
-## 四个场景
+## 五个场景
 
 | 文件 | 模拟的状态 | 界面应显示 |
 | --- | --- | --- |
 | `fake-status.json` | 一切正常，可以升级 | 绿卡「可以升级」 |
 | `fake-hold.json` | 升级窗口已开、还没开始装包 | 「已就绪 · 等待升级」（**不是**让路中） |
-| `fake-fail.json` | 上次升级失败、现场已归档 | 红/黄卡「上次升级没有生效」+ 导出按钮 + 卡住的包名 |
+| `fake-fail.json` | 上次升级失败、现场已归档 | 红/黄卡「上次升级没有生效」+ 导出按钮 + 卡住的包名 + 「忽略本次」 |
+| `fake-dismissed.json` | 那条失败已被用户忽略（真机 11-26 的旧账） | 恢复正常结论卡，只在下方留一行「上次结算 6 天前：失败（卡在 trim）· 已忽略」 |
 | `fake-layout.json` | `/boot` 与 u-boot 读取的分区不同 | 黄卡「引导布局不规范，建议修正」，仍可点「启动升级守护」 |
 
 ## 字段契约
@@ -31,7 +32,7 @@ OESBOOT_FAKE=$PWD/dev/fake-fail.json OESBOOT_PORT=8765 python3 app/server.py
 | `upgrade.verdict` / `headline` / `summary` | 结论卡 |
 | `upgrade.checks[]` | 检查项列表，按 `key` 判定（`dpkgcfg`、`layout` 等） |
 | `upgrade.watch` / `upgrade.window` | 升级监视与窗口状态 |
-| `upgrade.result` | 上一轮升级结算（`state=success/failed/idle`、`fail_pkg` 等） |
+| `upgrade.result` | 上一轮升级结算（`state=success/failed/idle`、`fail_pkg`、`evidence`、`age`、`dismissed`） |
 | `upgrade.report` | 现场报告文件元数据（`exists`、`saved_path`） |
 | `chain` / `disks` / `guard` / `issues` | 概览、诊断页 |
 

@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OES 系统盘管家</title>
+<!-- 内联图标：浏览器每次开页都会自动要 /favicon.ico，
+     没有 link 就会多一次 404。用 data URI 连请求都省了。 -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231a8f7d'/%3E%3Cpath d='M16 7l7 4v10l-7 4-7-4V11z' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
 <style>
   :root{
     --bg:#f4f6f8; --panel:#ffffff; --panel-2:#fafbfc; --text:#1a1f24; --muted:#6b7480;
@@ -253,7 +256,7 @@
   <div id="view-migrate" class="view" style="display:none"></div>
   <div id="view-diag" class="view" style="display:none"></div>
 
-  <div class="foot">OES 系统盘管家 v1.1.20 · 引导同步基于 fnEnv.txt，不修改任何数据分区</div>
+  <div class="foot">OES 系统盘管家 v1.1.21 · 引导同步基于 fnEnv.txt，不修改任何数据分区</div>
 </div>
 
 <div class="modal-mask" id="modal">
@@ -283,6 +286,16 @@ const get = (p) => api(p);
 const post = (p, body) => api(p, {method:'POST', body: JSON.stringify(body||{})});
 
 function fmtTime(ts){ if(!ts) return '-'; const d=new Date(ts*1000); return d.toLocaleString('zh-CN',{hour12:false}); }
+
+// 结算时间距现在多久。6 天前的失败按"现在失败了"展示，用户会以为机器刚坏。
+function ageText(res){
+  const a = parseInt((res||{}).age, 10);
+  if(!(a >= 0)) return '';
+  if(a < 60) return '刚刚';
+  if(a < 3600) return Math.round(a/60) + ' 分钟前';
+  if(a < 86400) return Math.round(a/3600) + ' 小时前';
+  return Math.round(a/86400) + ' 天前';
+}
 
 /* ---------------- 概览 ---------------- */
 function watchActive(){
@@ -316,7 +329,12 @@ function renderBanner(){
   // dpkg 配置坏掉排最前：它一坏，装什么都是秒失败，其他项怎么修都白修。
   const dpkgBad = (up.checks||[]).some(c=>c.key==='dpkgcfg' && !c.ok);
   const layoutBad = (up.checks||[]).some(c=>c.key==='layout' && !c.ok && c.level==='error');
-  const failed = res.state === 'failed';
+  const failed = res.state === 'failed' && !res.dismissed;
+  // 结算里 evidence=0 表示"窗口期没留下任何装包报错"：
+  // 这时只能说"版本没变"，不能说"升级失败"——开了守护又取消也是这个现象。
+  const hardFail = failed && !(res.evidence === '0' || res.evidence === 0);
+  // 被忽略的旧账：记录和现场都还在，只是不再占首屏红卡。
+  const stale = res.state === 'failed' && !!res.dismissed;
   const v = dpkgBad ? 'dpkg'
     : (layoutBad ? 'layout'
     : (holding ? 'hold' : (failed ? 'failed' : (w.active ? 'live' : up.verdict))));
@@ -325,7 +343,8 @@ function renderBanner(){
   const title = v==='dpkg' ? 'dpkg 配置坏了 · 现在装什么都失败'
     : v==='hold' ? '系统升级中 · 守护已主动让路'
     : (v==='layout' ? up.headline
-    : (v==='failed' ? '上次升级没有生效 · 现场已自动留存'
+    : (v==='failed' ? (hardFail ? '上次升级没有生效 · 现场已自动留存'
+                                : '上次升级疑似未生效 · 没抓到报错原文')
     : (v==='live' ? '升级守护已激活，可以点升级了' : up.headline)));
   const desc = v==='dpkg'
     ? 'dpkg 读不了自己的配置文件，每次装包都在解析阶段直接退出——所以升级会在 4 秒内报「安装失败」，新内核连解包都轮不到。点下面按钮自动修，不用重启。'
@@ -334,7 +353,9 @@ function renderBanner(){
     : (v==='layout' ? up.summary
     : (v==='failed'
       ? (res.note || '系统版本没有变化，这次升级没有生效。')
-        + (res.has_report ? ' 升级程序自己的日志已经归档，导出就能看到它报的错。' : '')
+        + (hardFail
+            ? (res.has_report ? ' 升级程序自己的日志已经归档，导出就能看到它报的错。' : '')
+            : ' 窗口期没有任何装包报错，多半是开了守护又取消、或只是跑了 apt update——不用管它，重新「启动升级守护」再升级即可；想让这张卡片收起来，点「忽略本次」。')
       : (v==='live'
         ? '正在监视 /boot：新内核写入后 20 秒内自动同步到引导分区，系统自动重启也在同步之后。升级过程中无需任何操作。'
         : up.summary))));
@@ -348,12 +369,17 @@ function renderBanner(){
   }else if(v==='failed'){
     const mins = Math.max(1, Math.round((parseInt(res.span,10)||0)/60));
     const pkg = res.fail_pkg ? `<span>卡在 <b style="white-space:nowrap">${esc(res.fail_pkg)}</b></span>` : '';
+    const when = ageText(res);
     extra = `<div class="watchline"><span style="width:7px;height:7px;border-radius:50%;background:var(--warn);display:inline-block"></span>
-      <span>版本 <b style="white-space:nowrap">${esc(res.version_before||'?')} → ${esc(res.version_after||'?')}</b> · 升级尝试持续 ${mins} 分钟</span>${pkg}${res.has_report?'<span>现场已归档</span>':''}</div>`;
+      ${when?`<span>${esc(when)}</span>`:''}<span>版本 <b style="white-space:nowrap">${esc(res.version_before||'?')} → ${esc(res.version_after||'?')}</b> · 升级尝试持续 ${mins} 分钟</span>${pkg}${res.has_report?'<span>现场已归档</span>':''}</div>`;
   }else if(v==='live'){
     const hits = w.hits || 0;
     extra = `<div class="watchline"><span class="pulse" style="width:7px;height:7px;border-radius:50%;background:var(--accent);display:inline-block"></span>
       <span>监视中 · 每 20 秒检查一次 · 已自动同步 <b style="white-space:nowrap">${hits} 次</b></span>${w.since?`<span>启动于 ${esc(w.since.slice(11))}</span>`:''}</div>`;
+  }
+  if(stale){
+    // 忽略过的旧账：不再抢首屏，但也不假装没发生过。
+    extra += `<div class="watchline" style="opacity:.72"><span>上次结算 ${esc(ageText(res)||res.finished||'')}：失败${res.fail_pkg?`（卡在 ${esc(res.fail_pkg)}）`:''} · 已忽略，记录与现场仍保留</span></div>`;
   }
 
   const showBtns = state.tab==='overview';
@@ -390,9 +416,10 @@ function upActions(up){
     // 监视期间不摆"结束"按钮：升级完重启后会自动结束，避免引导用户中途关掉
     return sceneBtn + `<button class="btn ghost" style="flex:0 0 auto" onclick="switchTab('guard')">守护详情</button>`;
   }
-  if(res.state==='failed'){
+  if(res.state==='failed' && !res.dismissed){
     return `<button class="btn" onclick="downloadReport(1)">${rep.exists?'抓取并导出升级现场':'抓取升级现场'}</button>
-            <button class="btn ghost" onclick="startWatch()">再试一次</button>`;
+            <button class="btn ghost" onclick="startWatch()">再试一次</button>
+            <button class="btn ghost" style="flex:0 0 auto" onclick="dismissResult()">忽略本次</button>`;
   }
   // 布局不规范只提醒，不挡启动：它不会让装包当场失败，
   // 挡住反而让人卡在"必须先修复→修复又修不了布局"的死循环里。
@@ -516,7 +543,8 @@ function renderGuard(){
   const holding = !!w.yielding || !!ota.busy;
   const res = up.result || {};
   const rep = up.report || {};
-  const resLabel = {success:'上次升级成功', failed:'上次升级失败', idle:'上次未执行'}[res.state] || '';
+  const resLabel = ({success:'上次升级成功', failed:'上次升级失败', idle:'上次未执行'}[res.state] || '')
+    + (res.state==='failed' && res.dismissed ? '（已忽略）' : '');
   const hk = up.hooks || {};
   const lockVal = g.lock || 'follow';
   const dot = (ok) => `<div class="ic ${ok?'ok':'warn'}">${ok?'✓':'·'}</div>`;
@@ -549,7 +577,7 @@ function renderGuard(){
       ${res.state==='failed'?`<p style="color:var(--muted);font-size:12.5px;margin:10px 0 0;padding:9px 11px;border-radius:9px;background:var(--panel-2);border:1px solid var(--line)">
         ${esc(res.note||'系统版本没有变化，这次升级没有生效。')}
         ${res.fail_pkg?`<br>升级器原话：<code>${esc(res.fail_line||('failed to install \''+res.fail_pkg+'\''))}</code>`:''}
-        ${res.has_report?'<br>现场已归档，点下面的按钮导出后发我。':'<br>（窗口太短，没有采集现场；下次请让升级跑到报错为止。）'}
+        ${res.has_report?'<br>现场已归档，点下面的按钮导出后发我。':((res.evidence==='0')?'<br>窗口期没有任何装包报错，没有现场可归档——多半只是开了守护又取消，可以「忽略本次」。':'<br>（窗口太短，没有采集现场；下次请让升级跑到报错为止。）')}
       </p>`:''}
       <div class="row" style="margin-top:14px">
         ${w.active
@@ -557,6 +585,7 @@ function renderGuard(){
              <button class="btn ghost" onclick="stopWatch(${holding?1:0})">${holding?'结束窗口':'结束监视'}</button>`
           : `<button class="btn" onclick="startWatch()">启动升级守护</button><button class="btn ghost" onclick="fixUpgrade()">一键修复</button>`}
         ${(rep.exists || res.has_report)?`<button class="btn ghost" onclick="downloadReport(1)">升级现场</button>`:''}
+        ${(res.state==='failed' && !res.dismissed)?`<button class="btn ghost" onclick="dismissResult()">忽略本次</button>`:''}
       </div>
       ${(w.active && (win.age||0) > 1800 && res.state!=='failed')
         ? `<p style="color:var(--text);font-size:12.5px;margin:10px 0 0;padding:9px 11px;border-radius:9px;background:var(--panel-2);border:1px solid var(--line)">
@@ -777,6 +806,14 @@ async function stopWatch(inWindow){
 }
 async function fixUpgrade(){
   try{ const job = await post('upgrade/fix'); openJob(job); }catch(e){ alert(e.message); }
+}
+async function dismissResult(){
+  if(!confirm('忽略这次结算？\n\n结算记录和升级现场都会保留，随时还能导出，只是不再占据首页。\n下次升级会重新出结论。')) return;
+  try{
+    await post('ota-dismiss', {});
+    await refresh();
+    toast('已忽略本次结算 —— 记录与现场仍保留，可随时导出');
+  }catch(e){ alert(e.message); }
 }
 async function copyText(t, btn){
   try{

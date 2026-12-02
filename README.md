@@ -1,6 +1,6 @@
 # OES 系统盘管家（oesboot）
 
-![version](https://img.shields.io/badge/version-1.1.20-blue)
+![version](https://img.shields.io/badge/version-1.1.21-blue)
 ![platform](https://img.shields.io/badge/platform-OES%20%7C%20OES%20Plus-orange)
 ![python](https://img.shields.io/badge/python-3.9%2B-green)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
@@ -77,14 +77,14 @@ u-boot ──► eMMC p1 (fnEnv.txt + 内核) ──► rootdev=PARTUUID=xxxx-02
 ### 从 Release 安装（推荐）
 
 1. 到 [Releases](https://github.com/ranlove99/oes-boot-mgr/releases) 下载 `oesboot_<版本>_arm.fpk` 与同名的 `.sha256`；
-2. （可选）校验：`sha256sum -c oesboot_1.1.20.sha256`；
+2. （可选）校验：`sha256sum -c oesboot_1.1.21.sha256`；
 3. fnOS **应用中心 → 手动安装** → 选择 fpk；
 4. 安装向导保持「启用升级守护」打开（默认开启）。
 
 命令行安装：
 
 ```sh
-appcenter-cli install-fpk oesboot_1.1.20_arm.fpk
+appcenter-cli install-fpk oesboot_1.1.21_arm.fpk
 ```
 
 ### 从源码构建
@@ -95,7 +95,7 @@ appcenter-cli install-fpk oesboot_1.1.20_arm.fpk
 git clone https://github.com/ranlove99/oes-boot-mgr.git
 cd oes-boot-mgr
 make verify                 # 建议先跑一遍
-make build                  # 产物：dist/oesboot_1.1.20_arm.fpk + .sha256
+make build                  # 产物：dist/oesboot_1.1.21_arm.fpk + .sha256
 ```
 
 `dist/` 不入库（见 `.gitignore`），发布时作为 Release 附件上传。
@@ -244,11 +244,14 @@ make help        # 列出全部命令
 make verify      # = lint + check + test，提交前必跑
 make test        # pytest
 make preview     # 假数据起本地界面 http://127.0.0.1:8765
-make build       # 构建 fpk
+make build       # 构建 fpk（需 fnpack，仅 linux-amd64）
+make pack        # 构建 fpk（纯 Python，macOS / ARM 机器可用）
 make clean       # 清理缓存
 ```
 
-**不需要 OES 设备**。`make preview` 用 `dev/fake-*.json` 模拟四种状态（正常、等待升级、上次失败、布局警告），见 [dev/README.md](dev/README.md)。
+**不需要 OES 设备**。`make preview` 用 `dev/fake-*.json` 模拟五种状态（正常、等待升级、上次失败、失败已忽略、布局警告），见 [dev/README.md](dev/README.md)。
+
+`make build` 依赖 fnpack，而 fnpack 只发布 linux-amd64 二进制——在 macOS 或 ARM 机器上跑不起来。`make pack` 是等价实现（`tools/pack.py`，只用标准库）：app.tgz 的 md5 写进 manifest 的 `checksum`，外层结构与 fnpack 一致，打完还会校验结构与 app.tgz 里的必需文件，产物同样落在 `dist/`。
 
 `make check` 会把历史上踩过的坑固化成自动校验：三处（含本文件徽章）版本号一致、fpk 入口齐全、脚本可执行位、全部 LF、**代码中不得再出现引号内含 `>` `|` `&` 的 dpkg 钩子写法**、无密钥与本机路径。第 5 条来自 1.1.14 那次让整台机器包管理瘫痪的事故。
 
@@ -302,8 +305,8 @@ git push -u origin main
 若在别处重新克隆后推送，先确认 `git log --oneline -1` 与本地一致；仓库不含 `dist/`，发布包走 Releases：
 
 ```bash
-make build                       # 生成 dist/oesboot_1.1.20_arm.fpk + .sha256
-# 在 GitHub 建 tag v1.1.20 的 Release，附上传这两个文件
+make build                       # 生成 dist/oesboot_1.1.21_arm.fpk + .sha256
+# 在 GitHub 建 tag v1.1.21 的 Release，附上传这两个文件
 ```
 
 | 说明 | 值 |

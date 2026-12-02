@@ -31,6 +31,9 @@ verify: lint check test ## 提交前的完整验证
 build: ## 构建 fpk（需联网下载 fnpack，产物在 dist/）
 	bash tools/build.sh
 
+pack: ## 构建 fpk（纯 Python，无需 fnpack；macOS / ARM 机器可用）
+	$(PY) tools/pack.py --verify
+
 clean: ## 清理缓存与构建残留（保留 dist/）
 	@find . -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 	@find . -name '*.pyc' -delete 2>/dev/null || true

@@ -273,7 +273,10 @@
    "has_report": true,
    "report_size": 48320,
    "fail_pkg": "linux-image-6.18.18.c1191-trim",
-   "fail_line": "failed to install 'linux-image-6.18.18.c1191-trim'."
+   "fail_line": "failed to install 'linux-image-6.18.18.c1191-trim'.",
+   "evidence": "1",
+   "age": 300,
+   "dismissed": false
   },
   "report": {
    "exists": true,

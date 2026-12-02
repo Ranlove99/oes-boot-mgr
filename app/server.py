@@ -10,6 +10,7 @@ import posixpath
 import socketserver
 import sys
 import threading
+import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -113,6 +114,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._err("非法路径", 403)
         full = os.path.join(UI_DIR, safe)
         if not os.path.isfile(full):
+            # 浏览器每次开页都会顺手要 /favicon.ico，没有图标就回 204 空响应。
+            # 让它 404 只会在控制台和访问日志里留一串红字，看着像页面坏了。
+            if safe == "favicon.ico":
+                return self._send(204, b"", "image/x-icon")
             return self._err("Not Found", 404)
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         with open(full, "rb") as fh:
@@ -175,6 +180,24 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- API: POST ----
     def _api_post(self, name, body):
+        if name == "ota-dismiss":
+            # 「忽略本次结算」：只写一个标记，不删结算记录。
+            # 证据必须留着（下次真失败还要拿它对比），要收起的只是首屏那张红卡。
+            since = (body.get("since") or "").strip()
+            if not since:
+                since = (sysinfo._ota_result() or {}).get("since", "")
+            if not since:
+                return self._err("没有可忽略的结算记录")
+            try:
+                d = os.path.dirname(sysinfo.OTA_DISMISS)
+                if d:
+                    os.makedirs(d, exist_ok=True)
+                with open(sysinfo.OTA_DISMISS, "w") as fh:
+                    fh.write("since=%s\ndismissed=%s\n"
+                             % (since, time.strftime("%Y-%m-%d %H:%M:%S")))
+            except OSError as exc:
+                return self._err("写入忽略标记失败：%s" % exc)
+            return self._json({"ok": True, "data": sysinfo._ota_result()})
         if name == "sync":
             # 窗口内让路是这套机制的核心。手动同步是唯一能绕开它的口子，
             # 在 OTA 写入途中点一下，等于把刚赶走的争用又请回来。

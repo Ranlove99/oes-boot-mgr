@@ -288,6 +288,14 @@ def collect(force=False):
             pass
 
     boot_names = bootenv.filenames(boot_env_text)
+    # /boot/fnEnv.txt 只是 SSD 上的旧副本，u-boot 实际只读 eMMC 那份。
+    # 不少机器的 /boot 副本里压根没有 rootdev 行（这台就是），
+    # 空值一路传到界面就显示成"-"，看着像"引导没配 rootdev"。
+    # 用 eMMC 那份补上，并记下是补来的，免得把副本的残缺当成机器的故障。
+    boot_env_root_fallback = False
+    if not boot_names.get("rootdev") and loader_env_root:
+        boot_names["rootdev"] = loader_env_root
+        boot_env_root_fallback = True
     running_kernel = run_out(["uname", "-r"])
 
     guard = guard_status()
@@ -323,6 +331,7 @@ def collect(force=False):
             "cmdline": cmdline(),
             "boot_env": boot_env_text,
             "boot_env_files": boot_names,
+            "boot_env_root_fallback": boot_env_root_fallback,
             "loader_env": loader_env_text,
             "loader_env_kernel": loader_kernel,
             "loader_env_root": loader_env_root,
@@ -407,6 +416,9 @@ OTA_BASELINE = "/var/lib/oesboot/ota-baseline.txt"
 OTA_LAST = "/var/lib/oesboot/ota-last.txt"
 OTA_REPORT = "/var/lib/oesboot/ota-report.txt"
 OTA_EXPORT = "/var/lib/oesboot/last-export.txt"   # 上次另存到存储空间的路径
+# 用户手动"忽略本次结算"时写下这一轮的 since，结算记录本身不删——
+# 证据要留着（下次真失败还能对比），只是不再占据首屏红卡。
+OTA_DISMISS = "/var/lib/oesboot/ota-dismissed.txt"
 
 
 def _read_kv(path):
@@ -430,8 +442,9 @@ def _ota_result():
     out = {"state": "", "note": "", "since": "", "finished": "",
            "version_before": "", "version_after": "",
            "kernel_before": "", "kernel_after": "", "span": "", "yields": "",
-           "fail_pkg": "", "fail_line": "",
-           "has_report": False, "report_size": 0}
+           "fail_pkg": "", "fail_line": "", "evidence": "",
+           "has_report": False, "report_size": 0,
+           "age": -1, "dismissed": False}
     if not os.path.isfile(OTA_LAST):
         return out
     out.update({k: v for k, v in _read_kv(OTA_LAST).items() if k in out})
@@ -441,6 +454,17 @@ def _ota_result():
             out["report_size"] = os.path.getsize(OTA_REPORT)
         except OSError:
             out["report_size"] = 0
+    # 结算时间距现在多久。一条 6 天前的失败如果按"现在失败了"来展示，
+    # 用户会以为机器刚坏；界面必须能说清"这是哪天的旧账"。
+    if out["finished"]:
+        try:
+            out["age"] = int(time.time() - time.mktime(
+                time.strptime(out["finished"], "%Y-%m-%d %H:%M:%S")))
+        except (ValueError, OverflowError, OSError):
+            out["age"] = -1
+    # 忽略标记按 since 对齐：只认这一轮，下一轮升级照常重新出结论。
+    dk = _read_kv(OTA_DISMISS)
+    out["dismissed"] = bool(out["since"] and dk.get("since") == out["since"])
     return out
 
 

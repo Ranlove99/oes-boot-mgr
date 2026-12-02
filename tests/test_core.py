@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """核心逻辑单元测试（不接触真实磁盘）：python3 tests/test_core.py"""
 import os
+import shutil
 import sys
 import tempfile
+import time
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app"))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "app"))
 
 from core import bootenv, sysinfo  # noqa: E402
 from core import ops  # noqa: E402
@@ -239,6 +242,89 @@ class UpgradeReadyTest(unittest.TestCase):
         self.assertNotIn(">", guard.DPKG_HOOK)
         self.assertNotIn("|", guard.DPKG_HOOK)
         self.assertIn("post-invoke /usr/local/sbin/oesboot-dpkg-hook", guard.DPKG_HOOK)
+
+
+class OtaResultTest(unittest.TestCase):
+    """结算结果：年龄、忽略标记、证据字段。
+
+    这台机器上真实存在一条 11-26 的失败结算（fail_pkg=trim）。
+    如果界面把它当"现在失败了"来渲染，或者没法收起来，用户每天都要
+    面对一张 6 天前的红卡——所以 age / dismissed 必须准确。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="oesboot-ota-")
+        self._orig = (sysinfo.OTA_LAST, sysinfo.OTA_REPORT, sysinfo.OTA_DISMISS)
+        sysinfo.OTA_LAST = os.path.join(self.tmp, "ota-last.txt")
+        sysinfo.OTA_REPORT = os.path.join(self.tmp, "ota-report.txt")
+        sysinfo.OTA_DISMISS = os.path.join(self.tmp, "ota-dismissed.txt")
+
+    def tearDown(self):
+        (sysinfo.OTA_LAST, sysinfo.OTA_REPORT, sysinfo.OTA_DISMISS) = self._orig
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, path, **kv):
+        with open(path, "w") as fh:
+            for k, v in kv.items():
+                fh.write("%s=%s\n" % (k, v))
+
+    def test_missing_file_gives_safe_defaults(self):
+        r = sysinfo._ota_result()
+        self.assertEqual(r["state"], "")
+        self.assertEqual(r["age"], -1)
+        self.assertFalse(r["dismissed"])
+
+    def test_age_counts_from_finished(self):
+        old = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 6 * 86400))
+        self._write(sysinfo.OTA_LAST, since="2026-11-26 13:08:29",
+                    finished=old, state="failed", evidence="1",
+                    fail_pkg="trim", fail_line="failed to update 'trim'")
+        r = sysinfo._ota_result()
+        self.assertEqual(r["state"], "failed")
+        self.assertEqual(r["fail_pkg"], "trim")
+        self.assertAlmostEqual(r["age"], 6 * 86400, delta=120)
+
+    def test_dismiss_only_matches_same_round(self):
+        self._write(sysinfo.OTA_LAST, since="2026-11-26 13:08:29",
+                    finished="2026-11-26 13:18:29", state="failed", evidence="1",
+                    fail_pkg="trim", fail_line="failed to update 'trim'")
+        self.assertFalse(sysinfo._ota_result()["dismissed"])
+        # 上一轮的忽略标记不能顺带把这一轮也吞掉
+        self._write(sysinfo.OTA_DISMISS, since="2026-11-20 09:00:00")
+        self.assertFalse(sysinfo._ota_result()["dismissed"])
+        self._write(sysinfo.OTA_DISMISS, since="2026-11-26 13:08:29")
+        r = sysinfo._ota_result()
+        self.assertTrue(r["dismissed"])
+        # 忽略只影响展示，证据一个字都不能丢
+        self.assertEqual(r["fail_line"], "failed to update 'trim'")
+        self.assertEqual(r["fail_pkg"], "trim")
+
+
+class SyncScriptTest(unittest.TestCase):
+    """守护脚本的结算判定：没有装包报错就不能算"升级失败"。"""
+
+    def _text(self):
+        path = os.path.join(ROOT, "app", "assets", "oes-boot-sync.sh")
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_finalize_records_evidence(self):
+        text = self._text()
+        self.assertIn("evidence=${_evidence:-0}", text)
+
+    def test_no_evidence_means_no_bundle(self):
+        # 开了守护又取消、或只跑了 apt update，都不该留下几百 KB 现场，
+        # 更不该在首屏挂一张"升级失败"的红卡。
+        text = self._text()
+        self.assertIn('if [ "${_evidence:-0}" = "1" ]; then', text)
+        self.assertIn("dpkg: error processing", text)
+
+    def test_favicon_never_404s(self):
+        path = os.path.join(ROOT, "app", "server.py")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn('if safe == "favicon.ico"', text)
+        self.assertIn("204", text)
 
 
 if __name__ == "__main__":

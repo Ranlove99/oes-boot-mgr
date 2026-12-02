@@ -37,6 +37,16 @@ def cmd_status():
     up = info.get("upgrade") or {}
     if up:
         print("升级结论 : %s（%s）" % (up.get("verdict"), up.get("headline")))
+        r = up.get("result") or {}
+        if r.get("state"):
+            extra = ""
+            if r.get("fail_pkg"):
+                extra = "  卡在 %s" % r["fail_pkg"]
+            elif str(r.get("evidence", "")) == "0":
+                extra = "  （窗口期无装包报错，不算真失败）"
+            print("上次结算 : %s  %s%s%s" % (
+                r["state"], r.get("finished") or "-", extra,
+                "  [已忽略]" if r.get("dismissed") else ""))
         w = up.get("watch") or {}
         if w.get("active"):
             print("升级监视 : 运行中，已自动同步 %d 次" % w.get("hits", 0))
