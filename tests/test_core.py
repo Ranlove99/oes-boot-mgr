@@ -326,6 +326,20 @@ class SyncScriptTest(unittest.TestCase):
         self.assertIn('if safe == "favicon.ico"', text)
         self.assertIn("204", text)
 
+    def test_yields_survive_reboot(self):
+        """让路计数只在 /run（tmpfs）里，重启就没了——必须落一份到持久目录。
+
+        12-02 实测：窗口里显示「已让路 12 次」，重启后结算记 yields=0。
+        """
+        text = self._text()
+        self.assertGreaterEqual(text.count("ota-yields.txt"), 3)   # 写入 + tmp + 读取
+
+    def test_proc_cmdline_read_is_quiet(self):
+        """`tr < /proc/<pid>/cmdline` 的重定向失败由 shell 报错，2>/dev/null 拦不住。"""
+        text = self._text()
+        self.assertIn('cat "$_p/cmdline" 2>/dev/null', text)
+        self.assertNotIn("""tr '\\0' ' ' < "$_p/cmdline\"""", text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

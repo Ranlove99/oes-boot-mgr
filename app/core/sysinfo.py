@@ -731,10 +731,13 @@ def upgrade_status(info, loader_names=None, last_shutdown=None):
     elif layout_bad:
         verdict = "warn"
         headline = "引导布局不规范，建议修正"
+        # 这句以前写的是"重启后系统仍是旧版本"，听着像升级注定失败。
+        # 12-02 实测：守护在重启前把 c1278 搬进 eMMC，系统正常起在新内核上。
+        # 文案必须和实测一致，否则用户会被劝退，或者反过来以为不用管。
         summary = ("u-boot 只从 eMMC 引导分区读内核，而 /boot 还挂在 SSD 上。"
-                   "新内核装进 /boot 后 u-boot 读不到，重启后系统仍是旧版本。"
-                   "这一项不影响装包，现在就可以直接去升级——关机同步会把新内核补到 eMMC；"
-                   "想彻底理顺，再点「先修布局」，重启后生效。")
+                   "新内核先落进 /boot，再由守护搬到 eMMC——现在就能正常升级，"
+                   "只是多绕一道，且要赶在系统自动重启之前跑完（20 秒一次，实测来得及）。"
+                   "想彻底理顺，点「先修布局」，重启后生效。")
     elif hard:
         verdict = "block"
         headline = "先修复再升级"

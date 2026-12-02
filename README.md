@@ -1,6 +1,6 @@
 # OES 系统盘管家（oesboot）
 
-![version](https://img.shields.io/badge/version-1.1.21-blue)
+![version](https://img.shields.io/badge/version-1.1.22-blue)
 ![platform](https://img.shields.io/badge/platform-OES%20%7C%20OES%20Plus-orange)
 ![python](https://img.shields.io/badge/python-3.9%2B-green)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey)
@@ -77,14 +77,14 @@ u-boot ──► eMMC p1 (fnEnv.txt + 内核) ──► rootdev=PARTUUID=xxxx-02
 ### 从 Release 安装（推荐）
 
 1. 到 [Releases](https://github.com/ranlove99/oes-boot-mgr/releases) 下载 `oesboot_<版本>_arm.fpk` 与同名的 `.sha256`；
-2. （可选）校验：`sha256sum -c oesboot_1.1.21.sha256`；
+2. （可选）校验：`sha256sum -c oesboot_1.1.22.sha256`；
 3. fnOS **应用中心 → 手动安装** → 选择 fpk；
 4. 安装向导保持「启用升级守护」打开（默认开启）。
 
 命令行安装：
 
 ```sh
-appcenter-cli install-fpk oesboot_1.1.21_arm.fpk
+appcenter-cli install-fpk oesboot_1.1.22_arm.fpk
 ```
 
 ### 从源码构建
@@ -95,7 +95,7 @@ appcenter-cli install-fpk oesboot_1.1.21_arm.fpk
 git clone https://github.com/ranlove99/oes-boot-mgr.git
 cd oes-boot-mgr
 make verify                 # 建议先跑一遍
-make build                  # 产物：dist/oesboot_1.1.21_arm.fpk + .sha256
+make build                  # 产物：dist/oesboot_1.1.22_arm.fpk + .sha256
 ```
 
 `dist/` 不入库（见 `.gitignore`），发布时作为 Release 附件上传。
@@ -305,8 +305,8 @@ git push -u origin main
 若在别处重新克隆后推送，先确认 `git log --oneline -1` 与本地一致；仓库不含 `dist/`，发布包走 Releases：
 
 ```bash
-make build                       # 生成 dist/oesboot_1.1.21_arm.fpk + .sha256
-# 在 GitHub 建 tag v1.1.21 的 Release，附上传这两个文件
+make build                       # 生成 dist/oesboot_1.1.22_arm.fpk + .sha256
+# 在 GitHub 建 tag v1.1.22 的 Release，附上传这两个文件
 ```
 
 | 说明 | 值 |

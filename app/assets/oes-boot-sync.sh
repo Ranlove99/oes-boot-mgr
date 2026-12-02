@@ -21,7 +21,7 @@
 # ============================================================================
 set -u
 
-VERSION="1.1.21"
+VERSION="1.1.22"
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
@@ -277,6 +277,17 @@ ota_state_write() {
     fi
     _n=$((_n + _count_yield))
 
+    # 让路次数也得落盘：/run 是 tmpfs，升级完必然重启，一重启计数就没了，
+    # 结算记录里只剩 yields=0——界面刚写着"已让路 12 次"，结算却报 0，
+    # 看着像两个东西在互相打架。持久目录留一份，重启后取回来。
+    if [ "${_n:-0}" -gt 0 ] 2>/dev/null; then
+        {
+            echo "since=$_since"
+            echo "yields=$_n"
+        } > "$OTA_PERSIST/ota-yields.txt.tmp" 2>/dev/null \
+            && mv -f "$OTA_PERSIST/ota-yields.txt.tmp" "$OTA_PERSIST/ota-yields.txt" 2>/dev/null
+    fi
+
     # 基线：开窗那一刻的版本与内核。重启会清空 /run，所以持久目录另存一份，
     # 开机后据此算出"上一轮升级到底成没成"，不依赖任何人工记录。
     _bv=$(env_get "$_st" base_version)
@@ -431,7 +442,11 @@ ota_probe() {
     # ---- 1) 匹配进程快照：pid | write_bytes | cmdline ----
     for _p in /proc/[0-9]*; do
         _pid=${_p#/proc/}
-        _cmd=$(tr '\0' ' ' < "$_p/cmdline" 2>/dev/null)
+        # 进程可能在遍历与读取之间退出。用 cat 读而不是 `tr < file`：
+        # 后者由 shell 做重定向，失败时那句 "cannot open ..." 会直接打到守护日志里，
+        # 而 2>/dev/null 拦不住它（重定向先于命令执行）。cat 的报错才拦得住。
+        [ -r "$_p/cmdline" ] || continue
+        _cmd=$(cat "$_p/cmdline" 2>/dev/null | tr '\0' ' ')
         [ -n "$_cmd" ] || continue
         case "$_cmd" in
             *oes-boot-sync*|*Load\ template*) continue ;;
@@ -459,7 +474,8 @@ ota_probe() {
     : > "$_fdnow" 2>/dev/null
     for _p in /proc/[0-9]*; do
         _pid=${_p#/proc/}
-        _cmd=$(tr '\0' ' ' < "$_p/cmdline" 2>/dev/null)
+        [ -r "$_p/cmdline" ] || continue
+        _cmd=$(cat "$_p/cmdline" 2>/dev/null | tr '\0' ' ')
         case "$_cmd" in
             ""|*oes-boot-sync*|*Load\ template*) continue ;;
             *updatemgr*|*osupgrade*|*mkfs*|*btrfs*|*dpkg*|*unzip*|*/trim*) ;;
@@ -836,6 +852,15 @@ ota_finalize() {
 
     _yields=""
     [ -f "$OTA_STATE" ] && _yields=$(env_get "$OTA_STATE" yields)
+    # 重启后 /run 没了，退回持久目录里那份计数（只认同一轮 since）
+    if [ -z "${_yields:-}" ] || [ "${_yields:-0}" = "0" ]; then
+        if [ -f "$OTA_PERSIST/ota-yields.txt" ]; then
+            _ys=$(env_get "$OTA_PERSIST/ota-yields.txt" since)
+            if [ -z "${_ys:-}" ] || [ "$_ys" = "${_bs:-}" ]; then
+                _yields=$(env_get "$OTA_PERSIST/ota-yields.txt" yields)
+            fi
+        fi
+    fi
 
     # 失败时把升级器那句原文留下来：它只打一行 "failed to install '<pkg>'"，
     # 这一行里的包名就是下一次要盯的对象。查不到就留空，不编。
