@@ -4,6 +4,7 @@
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 引导链、组件分层、五个触发点、状态文件路径、现场报告结构 |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | 按症状索引的排障手册，含诊断命令速查与回滚方式 |
+| [OTA-TEST-2026-12-02.md](OTA-TEST-2026-12-02.md) | 真机 OTA 实测记录：1.2.1102 → 1.2.1202，内核 c1191 → c1278，含时间线、日志原文与复现命令 |
 
 ## 界面截图
 
