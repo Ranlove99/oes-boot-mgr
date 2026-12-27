@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """核心逻辑单元测试（不接触真实磁盘）：python3 tests/test_core.py"""
 import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -318,6 +320,34 @@ class SyncScriptTest(unittest.TestCase):
         text = self._text()
         self.assertIn('if [ "${_evidence:-0}" = "1" ]; then', text)
         self.assertIn("dpkg: error processing", text)
+
+    def test_trace_fallback_filters_by_window(self):
+        """ota-trace.log 是累积文件：退回它找证据时必须按本轮 since 过滤时间戳。
+
+        12-25 的误判就是把 11-19 13:44:35 的 `failed to update 'trim'`
+        算成当轮失败证据，凭空刷出一张红卡。
+        """
+        text = self._text()
+        self.assertIn('_since_iso=$(printf \'%s\' "${_bs:-}" | tr \' \' \'T\')', text)
+        m = re.search(r"""awk -v since="\$_since_iso" '([^']+)' "\$OTA_TRACE\"""", text)
+        self.assertIsNotNone(m, "未找到带时间窗过滤的 awk 回溯")
+        sample = "\n".join([
+            "2026-11-19T13:44:35+0800 OES trim-update[1]: failed to update 'trim'.",
+            "2026-12-25T12:20:11+0800 OES trim-update[2]: failed to install 'trim'.",
+        ]) + "\n"
+        out = subprocess.run(["awk", "-v", "since=2026-12-25T09:35:57", m.group(1)],
+                             input=sample, text=True, capture_output=True, check=True).stdout
+        self.assertIn("2026-12-25T12:20:11", out)
+        self.assertNotIn("2026-11-19", out)
+        lines = subprocess.run(["grep", "-oE", "failed to (install|update) '[^']+'"],
+                               input=out, text=True, capture_output=True, check=True).stdout
+        self.assertEqual(lines.strip(), "failed to install 'trim'")
+
+    def test_no_evidence_downgrades_state(self):
+        """v1.1.21 嘴上说「不算升级失败」，却留着 state=failed，界面照挂红卡。"""
+        text = self._text()
+        block = text.split('if [ "$_evidence" = "0" ]; then', 1)[1].split("\n        fi", 1)[0]
+        self.assertIn('_state="idle"', block)
 
     def test_favicon_never_404s(self):
         path = os.path.join(ROOT, "app", "server.py")

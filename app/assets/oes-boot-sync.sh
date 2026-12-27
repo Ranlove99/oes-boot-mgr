@@ -21,7 +21,7 @@
 # ============================================================================
 set -u
 
-VERSION="1.1.22"
+VERSION="1.1.23"
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
@@ -873,7 +873,15 @@ ota_finalize() {
     if [ "$_state" = "failed" ]; then
         _failline=$(journalctl --since "${_bs:-}" -o short-iso --no-pager 2>/dev/null \
             | grep -iE "failed to (install|update) '" | tail -n 1 | sed 's/^[^ ]* [^ ]* //')
-        [ -n "${_failline:-}" ] || _failline=$(grep -oE "failed to (install|update) '[^']+'" "$OTA_TRACE" 2>/dev/null | tail -n 1)
+        # journal 可能已轮转，退回守护抄录的 ota-trace.log。
+        # 但它是累积追加、从不清空的历史文件：必须按本轮 since 过滤时间戳，
+        # 否则会把几周前（本机曾把 11-19 的 failed to update 'trim' 算到 12-25 头上）
+        # 的旧报错当成这一轮的失败证据，凭空刷出一张红卡。
+        _since_iso=$(printf '%s' "${_bs:-}" | tr ' ' 'T')
+        if [ -z "${_failline:-}" ] && [ -n "${_since_iso:-}" ]; then
+            _failline=$(awk -v since="$_since_iso" 'substr($0, 1, 19) >= since' "$OTA_TRACE" 2>/dev/null \
+                | grep -oE "failed to (install|update) '[^']+'" | tail -n 1)
+        fi
         _failpkg=$(printf '%s' "${_failline:-}" | sed -n "s/.*failed to [a-z]* '\([^']*\)'.*/\1/p")
         if [ -n "${_failline:-}" ]; then
             _evidence=1
@@ -885,6 +893,9 @@ ota_finalize() {
             [ "${_dpkgerr:-0}" -gt 0 ] 2>/dev/null && _evidence=1
         fi
         if [ "$_evidence" = "0" ]; then
+            # 不能只改 note、留着 state=failed：界面按 state 挂红卡，
+            # v1.1.21 在这里埋了个"嘴上说不算失败、卡片照挂"的坑。
+            _state="idle"
             _note="窗口持续 ${_span}s，系统版本仍为 $_cv，但窗口期没有留下任何装包报错（多半是开了守护又取消，或只是跑了 apt update），不算升级失败"
         fi
     fi

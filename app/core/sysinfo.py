@@ -965,7 +965,7 @@ def diagnose_text(info):
         if res.get("state"):
             _label = {"success": "成功",
                       "failed": "失败（系统版本没变）",
-                      "idle": "未执行（窗口被提前关闭）"}.get(res["state"], res["state"])
+                      "idle": "未执行 / 疑似未生效（版本未变且无装包报错）"}.get(res["state"], res["state"])
             lines.append("- 上次升级: %s｜%s" % (_label, res.get("note") or ""))
             if res.get("version_before") or res.get("version_after"):
                 lines.append("  版本 %s → %s｜内核 %s → %s｜窗口 %s 秒｜让路 %s 次" % (
