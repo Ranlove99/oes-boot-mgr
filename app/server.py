@@ -303,6 +303,40 @@ def main():
             pass
     threading.Thread(target=_heal, daemon=True).start()
 
+    # 常驻服务要为自己遗留的僵尸子进程收尸：1.1.23 及以前 run() 超时 kill 后
+    # 没 wait，[dpkg] <defunct> 会一直挂着，被守护脚本按进程名误判成
+    # "系统升级正在安装"（12-29 实测累计误让路 191 次）。
+    # 只收 PPid=自己、Z 态且已停留 >1 秒的残骸，避免抢在 Popen.wait() 前
+    # 拿走活跃子进程的退出码；老机器上已经留存的僵尸也会在启动后自动清掉。
+    def _reap():
+        while True:
+            try:
+                me = os.getpid()
+                now = time.time()
+                for name in os.listdir("/proc"):
+                    if not name.isdigit():
+                        continue
+                    try:
+                        p = "/proc/%s/stat" % name
+                        with open(p, encoding="utf-8") as fh:
+                            after = fh.read().rsplit(") ", 1)[1].split()
+                        state, ppid = after[0], int(after[1])
+                        if state != "Z" or ppid != me:
+                            continue
+                        if now - os.path.getmtime(p) < 1:
+                            continue
+                    except (OSError, ValueError, IndexError):
+                        continue
+                    try:
+                        os.waitpid(int(name), os.WNOHANG)
+                    except ChildProcessError:
+                        pass
+            except Exception:  # noqa: BLE001 - 收割线程永不能拖垮服务
+                pass
+            time.sleep(10)
+
+    threading.Thread(target=_reap, daemon=True).start()
+
     if port:
         srv = ThreadedTCPServer(("127.0.0.1", int(port)), Handler)
         print("listening on 127.0.0.1:%s" % port, flush=True)

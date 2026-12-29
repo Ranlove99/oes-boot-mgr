@@ -35,6 +35,12 @@ def run(cmd, check=False, timeout=RUN_TIMEOUT, input_data=None):
         out, err, rc = "", "命令不存在: %s" % cmd[0], 127
     except subprocess.TimeoutExpired:
         proc.kill()
+        # kill 之后必须 reap：server.py 是常驻进程，不 wait 会让被杀的 dpkg
+        # 变成 [dpkg] <defunct> 长期留存，进而被守护误认成"系统升级正在跑"。
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
         out, err, rc = "", "命令超时: %s" % " ".join(cmd), 124
     if check and rc != 0:
         raise CommandError(cmd, rc, out, err)

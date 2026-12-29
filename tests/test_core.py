@@ -370,6 +370,55 @@ class SyncScriptTest(unittest.TestCase):
         self.assertIn('cat "$_p/cmdline" 2>/dev/null', text)
         self.assertNotIn("""tr '\\0' ' ' < "$_p/cmdline\"""", text)
 
+    def test_zombie_dpkg_does_not_trigger_yield(self):
+        """12-29：server.py 遗留的 [dpkg] <defunct> 被当成升级在跑，误让路 191 次。
+
+        真实执行守护脚本里的 ota_busy()，把 /proc 换成临时目录：
+        Z 态 dpkg 必须忽略，S 态活着的 dpkg 仍要触发让路。
+        """
+        text = self._text()
+        start = text.index("ota_busy() {")
+        end = text.index("\n}\n", start) + 3
+        func = text[start:end].replace("/proc/[0-9]*", "$FAKE_PROC/[0-9]*")
+        script = ('OTA_YIELD=1\nFAKE_PROC="$1"\n' + func +
+                  '\nota_busy; echo "BUSY=$? PID=${OTA_PID:-}"\n')
+
+        def fake_proc(pid, comm, state):
+            d = os.path.join(tmp, pid)
+            os.mkdir(d)
+            with open(os.path.join(d, "comm"), "w", encoding="utf-8") as fh:
+                fh.write(comm + "\n")
+            with open(os.path.join(d, "stat"), "w", encoding="utf-8") as fh:
+                fh.write("%s (%s) %s 1 1 1\n" % (pid, comm, state))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_proc("111", "dpkg", "Z")       # 12-28 遗留的僵尸
+            fake_proc("222", "systemd", "S")    # 无关进程
+            out = subprocess.run(["bash", "-c", script, "_", tmp],
+                                 text=True, capture_output=True, check=True).stdout
+            self.assertIn("BUSY=1", out)
+            fake_proc("333", "dpkg", "S")       # 真正在装包
+            out = subprocess.run(["bash", "-c", script, "_", tmp],
+                                 text=True, capture_output=True, check=True).stdout
+            self.assertIn("BUSY=0 PID=333", out)
+
+    def test_timeout_reaps_killed_child(self):
+        """util.run() 超时 kill 后必须 reap，否则常驻服务会积攒僵尸 dpkg。"""
+        path = os.path.join(ROOT, "app", "core", "util.py")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        block = text.split("except subprocess.TimeoutExpired:", 1)[1].split("out, err, rc =", 1)[0]
+        self.assertIn("proc.kill()", block)
+        self.assertIn("proc.communicate(", block)
+
+    def test_server_reaps_stale_zombies(self):
+        """server.py 必须能清掉老版本已经留下的僵尸，且只收自己的 Z 态残骸。"""
+        path = os.path.join(ROOT, "app", "server.py")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("os.waitpid(int(name), os.WNOHANG)", text)
+        self.assertIn('state != "Z" or ppid != me', text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

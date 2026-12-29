@@ -21,7 +21,7 @@
 # ============================================================================
 set -u
 
-VERSION="1.1.23"
+VERSION="1.1.24"
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
@@ -147,8 +147,21 @@ ota_busy() {
     [ "${OTA_YIELD:-1}" = "1" ] || return 1
     _self=$$
     for d in /proc/[0-9]*; do
-        _pid=${d#/proc/}
+        _pid=${d##*/}
         [ "$_pid" = "$_self" ] && continue
+        # 僵尸（Z）/ 已死（X）只是未被父进程收割的退出残骸，已不在装包。
+        # 12-29 实测：server.py 超时 kill dpkg 后没 wait，留下 [dpkg] <defunct>
+        # 常驻 32 小时，守护按 comm 把它当成"升级正在跑"，每 20 分钟误让路一次。
+        # 状态取 /proc/<pid>/stat 最后一个 ')' 后的第一个字段；读不到时保守放行。
+        if [ -r "$d/stat" ]; then
+            _stat=$(cat "$d/stat" 2>/dev/null) || continue
+            _after=${_stat##*) }
+            if [ "$_after" != "$_stat" ]; then
+                case "${_after%% *}" in
+                    Z|X|x) continue ;;
+                esac
+            fi
+        fi
         _comm=$(cat "$d/comm" 2>/dev/null) || continue
         # 只认 Debian 包管理器的安装进程：它们只在安装期间存在。
         # 不能按名字里的 "update"/"apt" 泛匹配，fnOS 有常驻服务就叫这类名字，
